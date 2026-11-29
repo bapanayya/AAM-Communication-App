@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Search, Plus, Users, Radio, Check, CheckCheck, Clock, ShieldCheck, MessageSquare } from 'lucide-react';
+import { Search, Plus, Users, Radio, Check, CheckCheck, Clock, ShieldCheck, MessageSquare, Share2 } from 'lucide-react';
 import { useChat } from '../../context/ChatContext';
 import { useAuth } from '../../context/AuthContext';
 import { useSocial } from '../../context/SocialContext';
 import { Conversation } from '../../types';
+import { PresenceIndicator } from '../common/PresenceIndicator';
 
 interface ChatListProps {
   onOpenNewGroup: () => void;
@@ -21,7 +22,7 @@ export const ChatList: React.FC<ChatListProps> = ({
   onOpenStatusCreator,
 }) => {
   const { conversations, activeConversation, setActiveConversation } = useChat();
-  const { user, onlineUserIds } = useAuth();
+  const { user, onlineUserIds, getPresenceStatus } = useAuth();
   const { statusGroups } = useSocial();
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -42,11 +43,18 @@ export const ChatList: React.FC<ChatListProps> = ({
     if (!msg || msg.senderId !== user?.id) return null;
     switch (msg.deliveryState) {
       case 'read':
-        return <CheckCheck className="w-3.5 h-3.5 text-blue-400 inline mr-1" />;
+        return (
+          <span title="Seen by recipient">
+            <CheckCheck className="w-3.5 h-3.5 text-sky-400 inline mr-1" />
+          </span>
+        );
       case 'delivered':
-        return <CheckCheck className="w-3.5 h-3.5 text-slate-400 inline mr-1" />;
       case 'sent':
-        return <Check className="w-3.5 h-3.5 text-slate-400 inline mr-1" />;
+        return (
+          <span title="Delivered to recipient">
+            <Check className="w-3.5 h-3.5 text-slate-300 inline mr-1" />
+          </span>
+        );
       case 'pending':
       default:
         return (
@@ -158,9 +166,13 @@ export const ChatList: React.FC<ChatListProps> = ({
               <MessageSquare className="w-6 h-6 text-amber-400" />
             </div>
             {searchQuery ? (
-              <div>
-                <p className="font-semibold text-slate-300">No active chats matching "{searchQuery}"</p>
-                <p className="mt-1 text-slate-500 text-[11px]">Search all registered contacts on AAM to start a chat or call!</p>
+              <div className="space-y-2 p-3 bg-slate-950/70 border border-amber-500/30 rounded-2xl">
+                <p className="font-semibold text-amber-300 text-xs leading-relaxed">
+                  "This Friend has not yet registered on our AAM App. Please inform him/her to join our AAM Family immediately"
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Search across all registered members on AAM by mobile number, name, or email:
+                </p>
               </div>
             ) : (
               <div>
@@ -172,14 +184,14 @@ export const ChatList: React.FC<ChatListProps> = ({
               onClick={onOpenNewChat}
               className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition shadow-sm"
             >
-              🔍 Find Registered Contacts
+              🔍 Find / Invite Friends on AAM
             </button>
           </div>
         ) : (
           filteredConversations.map((conv) => {
             const isSelected = activeConversation?.id === conv.id;
             const otherUserId = conv.otherUser?.id;
-            const isOnline = otherUserId ? onlineUserIds.includes(otherUserId) : false;
+            const presence = otherUserId ? getPresenceStatus(otherUserId) : 'offline';
 
             return (
               <div
@@ -189,7 +201,7 @@ export const ChatList: React.FC<ChatListProps> = ({
                   isSelected ? 'bg-amber-500/10 border-l-4 border-amber-500' : 'hover:bg-slate-800/50'
                 }`}
               >
-                {/* Avatar with live presence indicator */}
+                {/* Avatar with live 3-tier presence indicator (Red, Orange, Green) */}
                 <div className="relative flex-shrink-0">
                   <img
                     src={conv.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'}
@@ -197,12 +209,9 @@ export const ChatList: React.FC<ChatListProps> = ({
                     className="w-11 h-11 rounded-full object-cover border border-slate-700"
                   />
                   {conv.type === 'direct' && (
-                    <span
-                      className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-slate-900 ${
-                        isOnline ? 'bg-emerald-500' : 'bg-slate-600'
-                      }`}
-                      title={isOnline ? 'Online' : 'Offline'}
-                    />
+                    <div className="absolute bottom-0 right-0">
+                      <PresenceIndicator status={presence} size="sm" />
+                    </div>
                   )}
                   {conv.type === 'group' && (
                     <div className="absolute -bottom-1 -right-1 bg-slate-800 rounded-full p-0.5 border border-slate-700 text-[9px] text-amber-400">

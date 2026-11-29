@@ -1,4 +1,5 @@
 export type StorageMode = 'local_device' | 'local_backup' | 'cloud_sync';
+export type PresenceStatus = 'app_online' | 'device_connected' | 'offline';
 
 export interface User {
   id: string;

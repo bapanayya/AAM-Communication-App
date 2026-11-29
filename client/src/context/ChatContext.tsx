@@ -144,6 +144,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             socket.send('message.read', { messageId: msg.id, senderId: msg.senderId });
             return [...prev, { ...msg, deliveryState: 'read' }];
           }
+        } else {
+          // Acknowledge delivered if app received it in background/other screen
+          api.ackMessage(msg.id, 'delivered');
+          socket.send('message.delivered', { messageId: msg.id, senderId: msg.senderId });
         }
         return prev;
       });

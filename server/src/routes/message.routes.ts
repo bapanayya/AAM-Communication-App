@@ -265,8 +265,8 @@ messageRouter.post('/conversations/:id/messages', authMiddleware, (req: AuthRequ
   res.status(201).json({ message: newMessage });
 });
 
-// React to a message
-messageRouter.post('/messages/:id/reaction', authMiddleware, (req: AuthRequest, res: Response) => {
+// React to a message (supports both /:id/reaction and /messages/:id/reaction)
+messageRouter.post(['/:id/reaction', '/messages/:id/reaction'], authMiddleware, (req: AuthRequest, res: Response) => {
   const currentUserId = req.user!.id;
   const { emoji } = req.body;
   const message = db.getMessages().find((m) => m.id === req.params.id);
@@ -284,11 +284,29 @@ messageRouter.post('/messages/:id/reaction', authMiddleware, (req: AuthRequest, 
   }
 
   db.save();
+
+  // Notify active participants via WebSocket
+  const gw = getWebSocketGateway();
+  if (gw) {
+    const conv = db.getConversations().find((c) => c.id === message.conversationId);
+    if (conv) {
+      conv.memberIds.forEach((mId) => {
+        gw.sendToUser(
+          mId,
+          JSON.stringify({
+            event: 'message.reaction',
+            data: { messageId: message.id, reactions: message.reactions, userId: currentUserId },
+          })
+        );
+      });
+    }
+  }
+
   res.json({ message });
 });
 
-// Star / Favourite a message
-messageRouter.post('/messages/:id/star', authMiddleware, (req: AuthRequest, res: Response) => {
+// Star / Favourite a message (supports both /:id/star and /messages/:id/star)
+messageRouter.post(['/:id/star', '/messages/:id/star'], authMiddleware, (req: AuthRequest, res: Response) => {
   const message = db.getMessages().find((m) => m.id === req.params.id);
   if (!message) {
     res.status(404).json({ error: 'Message not found' });
@@ -300,8 +318,8 @@ messageRouter.post('/messages/:id/star', authMiddleware, (req: AuthRequest, res:
   res.json({ isStarred: message.isStarred });
 });
 
-// Delete message
-messageRouter.delete('/messages/:id', authMiddleware, (req: AuthRequest, res: Response) => {
+// Delete message (supports both /:id and /messages/:id)
+messageRouter.delete(['/:id', '/messages/:id'], authMiddleware, (req: AuthRequest, res: Response) => {
   const currentUserId = req.user!.id;
   const { deleteForEveryone } = req.body;
   const message = db.getMessages().find((m) => m.id === req.params.id);
@@ -326,8 +344,8 @@ messageRouter.delete('/messages/:id', authMiddleware, (req: AuthRequest, res: Re
   res.json({ success: true });
 });
 
-// Acknowledge message delivery / read
-messageRouter.post('/messages/:id/ack', authMiddleware, (req: AuthRequest, res: Response) => {
+// Acknowledge message delivery / read (supports both /:id/ack and /messages/:id/ack)
+messageRouter.post(['/:id/ack', '/messages/:id/ack'], authMiddleware, (req: AuthRequest, res: Response) => {
   const currentUserId = req.user!.id;
   const { state } = req.body; // 'delivered' or 'read'
   const message = db.getMessages().find((m) => m.id === req.params.id);
@@ -353,6 +371,37 @@ messageRouter.post('/messages/:id/ack', authMiddleware, (req: AuthRequest, res: 
   }
 
   db.save();
+
+  // Instantly broadcast read or delivery acknowledgment via WebSocket to sender
+  const gw = getWebSocketGateway();
+  if (gw && message.senderId) {
+    if (state === 'read') {
+      gw.sendToUser(
+        message.senderId,
+        JSON.stringify({
+          event: 'message.read',
+          data: {
+            messageId: message.id,
+            readBy: currentUserId,
+            timestamp: now,
+          },
+        })
+      );
+    } else if (state === 'delivered') {
+      gw.sendToUser(
+        message.senderId,
+        JSON.stringify({
+          event: 'message.delivered',
+          data: {
+            messageId: message.id,
+            deliveredTo: currentUserId,
+            timestamp: now,
+          },
+        })
+      );
+    }
+  }
+
   res.json({ message });
 });
 
@@ -363,7 +412,7 @@ messageRouter.get('/pending-transfers', authMiddleware, (req: AuthRequest, res: 
 
   const transfers = db
     .getPendingTransfers()
-    .filter((t) => t.senderId === currentUserId && t.status !== 'completed' && t.status !== 'cancelled')
+    .filter((t) => t.senderId === currentUserId && t.status !== 'completed' && t.status !== 'cancelled' && t.contentType !== 'text')
     .map((t) => {
       const recipient = allUsers.find((u) => u.id === t.recipientId);
       return {
@@ -408,8 +457,8 @@ messageRouter.delete('/pending-transfers/:id', authMiddleware, (req: AuthRequest
   res.json({ success: true, message: 'Pending transfer cancelled' });
 });
 
-// Forward Message to Multiple Conversations (Single-Instance Storage CAS)
-messageRouter.post('/messages/:id/forward', authMiddleware, (req: AuthRequest, res: Response) => {
+// Forward Message to Multiple Conversations (Single-Instance Storage CAS - supports both /:id/forward and /messages/:id/forward)
+messageRouter.post(['/:id/forward', '/messages/:id/forward'], authMiddleware, (req: AuthRequest, res: Response) => {
   const currentUserId = req.user!.id;
   const currentUser = req.user!;
   const origMsg = db.getMessages().find((m) => m.id === req.params.id);

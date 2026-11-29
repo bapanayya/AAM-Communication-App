@@ -23,12 +23,14 @@ import {
   ShieldCheck,
   CheckCircle2,
   FileText,
+  Share2,
 } from 'lucide-react';
 import { useSocial } from '../../context/SocialContext';
 import { useAuth } from '../../context/AuthContext';
 import { useCall } from '../../context/CallContext';
 import { api } from '../../services/api';
 import { ErrorBoundary } from '../common/ErrorBoundary';
+import { PresenceIndicator } from '../common/PresenceIndicator';
 import {
   readDeviceContacts,
   parseVCardText,
@@ -61,7 +63,7 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
     loadContacts,
     loadFriendRequests,
   } = useSocial();
-  const { user, onlineUserIds = [] } = useAuth();
+  const { user, onlineUserIds = [], getPresenceStatus } = useAuth();
   const { startCall } = useCall();
 
   const [activeTab, setActiveTab] = useState<'phone' | 'search' | 'contacts' | 'requests'>(initialTab);
@@ -606,12 +608,9 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                             }}
                             className="w-11 h-11 rounded-full object-cover border border-slate-700 shadow-sm"
                           />
-                          <span
-                            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-slate-900 ${
-                              isOnline ? 'bg-emerald-500' : 'bg-slate-600'
-                            }`}
-                            title={isOnline ? 'Online' : 'Offline'}
-                          />
+                          <div className="absolute bottom-0 right-0">
+                            <PresenceIndicator status={getPresenceStatus(c.id)} size="sm" />
+                          </div>
                         </div>
 
                         <div className="min-w-0 flex-1">
@@ -620,6 +619,9 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                             <span className="flex-shrink-0 text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
                               Device Contact
                             </span>
+                          </div>
+                          <div className="mt-0.5">
+                            <PresenceIndicator status={getPresenceStatus(c.id)} size="xs" showText />
                           </div>
                           {c.deviceContactName && c.deviceContactName !== displayName && (
                             <p className="text-[10px] text-emerald-400/90 truncate">
@@ -766,28 +768,59 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                   <p className="text-[11px] text-slate-500">Connecting to live cloud network</p>
                 </div>
               ) : displayedUsers.length === 0 ? (
-                <div className="py-14 text-center text-slate-500 text-xs flex flex-col items-center justify-center space-y-2">
-                  <Users className="w-10 h-10 text-slate-700" />
-                  <p className="font-semibold text-slate-300">
-                    {searchQuery ? `No users matching "${searchQuery}"` : 'No other users found'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 max-w-xs">
-                    {searchQuery
-                      ? 'Search with complete or partial mobile number, name, or email.'
-                      : 'Ask other team members to register on their devices to start chatting & calling!'}
-                  </p>
-                  <button
-                    onClick={() => fetchRegisteredUsers('')}
-                    className="mt-2 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center space-x-1.5 transition"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Refresh List</span>
-                  </button>
+                <div className="py-10 text-center text-slate-500 text-xs flex flex-col items-center justify-center space-y-3 px-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                    <UserPlus className="w-6 h-6" />
+                  </div>
+                  {searchQuery ? (
+                    <div className="p-4 bg-slate-950/80 border border-amber-500/30 rounded-2xl max-w-sm w-full space-y-2 shadow-lg">
+                      <p className="font-bold text-amber-300 text-xs leading-relaxed">
+                        "This Friend has not yet registered on our AAM App. Please inform him/her to join our AAM Family immediately"
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        Query: <span className="font-mono text-amber-200">"{searchQuery}"</span>
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <p className="font-semibold text-slate-300">No other users found</p>
+                      <p className="text-[11px] text-slate-500 max-w-xs mt-1">
+                        Search with complete or partial mobile number, name, or email to find friends.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {searchQuery && (
+                      <button
+                        onClick={() => {
+                          const inviteMsg = `Join me on AAM — Sovereign All in One Communication App 🇮🇳! Download and connect: https://instantly-resolved-driven-happens.trycloudflare.com`;
+                          if (typeof navigator !== 'undefined' && navigator.share) {
+                            navigator.share({ title: 'Join AAM Family 🇮🇳', text: inviteMsg, url: 'https://instantly-resolved-driven-happens.trycloudflare.com' }).catch(() => {});
+                          } else if (navigator.clipboard) {
+                            navigator.clipboard.writeText(inviteMsg);
+                            alert('AAM invite link copied to clipboard! Share it with your friend.');
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs flex items-center space-x-1.5 shadow-md shadow-amber-500/20 transition"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Invite Friend to AAM Family</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => fetchRegisteredUsers('')}
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center space-x-1.5 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh All</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 displayedUsers.map((u) => {
                   if (!u || !u.id) return null;
-                  const isOnline = Boolean(Array.isArray(onlineUserIds) && onlineUserIds.includes(u.id));
+                  const presence = u.isSelf ? 'app_online' : getPresenceStatus(u.id);
                   const isFriend = Boolean(u.isFriend);
                   const reqStatus = u.friendRequestStatus || 'none'; // 'incoming' | 'outgoing' | 'none'
                   const displayName = u.displayName || u.username || 'AAM User';
@@ -810,12 +843,9 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                             }}
                             className="w-11 h-11 rounded-full object-cover border border-slate-700 shadow-sm"
                           />
-                          <span
-                            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-slate-900 ${
-                              isOnline ? 'bg-emerald-500' : 'bg-slate-600'
-                            }`}
-                            title={isOnline ? 'Online' : 'Offline'}
-                          />
+                          <div className="absolute bottom-0 right-0">
+                            <PresenceIndicator status={presence} size="sm" />
+                          </div>
                         </div>
 
                         <div className="min-w-0 flex-1">
@@ -831,6 +861,9 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                                 Connected
                               </span>
                             )}
+                          </div>
+                          <div className="mt-0.5">
+                            <PresenceIndicator status={presence} size="xs" showText />
                           </div>
                           <p className="text-[10px] text-slate-400 truncate">@{username}</p>
                           {u.phoneNumber && (
@@ -967,15 +1000,15 @@ const ContactsModalInner: React.FC<ContactsModalProps> = ({
                           }}
                           className="w-11 h-11 rounded-full object-cover border border-slate-600"
                         />
-                        <span
-                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full ring-2 ring-slate-900 ${
-                            isOnline ? 'bg-emerald-500' : 'bg-slate-500'
-                          }`}
-                          title={isOnline ? 'Online' : 'Offline'}
-                        />
+                        <div className="absolute bottom-0 right-0">
+                          <PresenceIndicator status={getPresenceStatus(c.id)} size="sm" />
+                        </div>
                       </div>
                       <div className="min-w-0">
                         <h4 className="text-xs font-bold text-slate-100 truncate">{displayName}</h4>
+                        <div className="mt-0.5">
+                          <PresenceIndicator status={getPresenceStatus(c.id)} size="xs" showText />
+                        </div>
                         <p className="text-[10px] text-slate-400 truncate">@{username}</p>
                         {c.phoneNumber && (
                           <p className="text-[10px] text-amber-400/80 font-mono truncate">{c.phoneNumber}</p>

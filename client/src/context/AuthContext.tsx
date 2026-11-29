@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, StorageMode } from '../types';
+import { User, StorageMode, PresenceStatus } from '../types';
 import { api } from '../services/api';
 import { socket } from '../services/socket';
 
@@ -8,6 +8,8 @@ interface AuthContextType {
   token: string | null;
   loading: boolean;
   onlineUserIds: string[];
+  presenceMap: Record<string, PresenceStatus>;
+  getPresenceStatus: (userId?: string) => PresenceStatus;
   login: (identifier: string, pass: string) => Promise<void>;
   register: (data: any) => Promise<void>;
   demoLogin: (userId: string) => Promise<void>;
@@ -23,6 +25,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [token, setToken] = useState<string | null>(api.getToken());
   const [loading, setLoading] = useState<boolean>(true);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
+  const [presenceMap, setPresenceMap] = useState<Record<string, PresenceStatus>>({});
+
+  const getPresenceStatus = (userId?: string): PresenceStatus => {
+    if (!userId) return 'offline';
+    if (userId === user?.id) {
+      return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        ? 'device_connected'
+        : 'app_online';
+    }
+    if (presenceMap[userId]) {
+      return presenceMap[userId];
+    }
+    return onlineUserIds.includes(userId) ? 'device_connected' : 'offline';
+  };
 
   useEffect(() => {
     const initAuth = async () => {
@@ -61,17 +77,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Listen to WebSocket presence
   useEffect(() => {
     // Fetch initial presence via API as well
-    api.getOnlineUserIds().then((ids) => {
-      if (ids && ids.length > 0) {
-        setOnlineUserIds((prev) => Array.from(new Set([...prev, ...ids])));
+    api.getPresence().then((data) => {
+      if (data?.onlineUserIds) {
+        setOnlineUserIds((prev) => Array.from(new Set([...prev, ...data.onlineUserIds])));
+      }
+      if (data?.presenceMap) {
+        setPresenceMap((prev) => ({ ...prev, ...data.presenceMap }));
       }
     });
 
-    const unsubConnected = socket.on('connected', (data: { userId: string; onlineUserIds: string[] }) => {
-      setOnlineUserIds(data.onlineUserIds || []);
+    const unsubConnected = socket.on('connected', (data: { userId: string; onlineUserIds: string[]; presenceMap?: Record<string, PresenceStatus> }) => {
+      if (data.onlineUserIds) setOnlineUserIds(data.onlineUserIds);
+      if (data.presenceMap) setPresenceMap((prev) => ({ ...prev, ...data.presenceMap }));
     });
 
-    const unsubPresence = socket.on('presence.update', (data: { userId: string; isOnline: boolean }) => {
+    const unsubPresence = socket.on('presence.update', (data: { userId: string; isOnline: boolean; presenceState?: PresenceStatus }) => {
       setOnlineUserIds((prev) => {
         if (data.isOnline) {
           return prev.includes(data.userId) ? prev : [...prev, data.userId];
@@ -79,14 +99,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return prev.filter((id) => id !== data.userId);
         }
       });
+      if (data.presenceState) {
+        setPresenceMap((prev) => ({ ...prev, [data.userId]: data.presenceState! }));
+      }
     });
 
     // Also sync presence periodically every 10 seconds
     const interval = setInterval(() => {
-      api.getOnlineUserIds().then((ids) => {
-        if (ids && ids.length > 0) {
-          setOnlineUserIds(ids);
-        }
+      api.getPresence().then((data) => {
+        if (data?.onlineUserIds) setOnlineUserIds(data.onlineUserIds);
+        if (data?.presenceMap) setPresenceMap((prev) => ({ ...prev, ...data.presenceMap }));
       });
     }, 10000);
 
@@ -97,19 +119,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Heartbeat keepalive: device online means there is internet connectivity to the device
-  // Keeps device active on network even when user is not actively tapping the app
+  // Heartbeat keepalive & in-app visibility detection
+  // Reports whether user is actively on the app (green ball) or has active internet but minimized/background (orange ball)
   useEffect(() => {
     if (!user) return;
 
     const pingHeartbeat = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
-        api.sendHeartbeat().then((res) => {
-          if (res?.onlineUserIds) {
-            setOnlineUserIds(res.onlineUserIds);
-          }
+        const inApp = typeof document !== 'undefined' && document.visibilityState === 'visible';
+        api.sendHeartbeat(inApp).then((res) => {
+          if (res?.onlineUserIds) setOnlineUserIds(res.onlineUserIds);
+          if (res?.presenceMap) setPresenceMap((prev) => ({ ...prev, ...res.presenceMap }));
         });
       }
+    };
+
+    const handleVisibilityChange = () => {
+      const inApp = document.visibilityState === 'visible';
+      socket.send('presence.focus', { inApp });
+      pingHeartbeat();
     };
 
     pingHeartbeat();
@@ -117,10 +145,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const handleOnline = () => pingHeartbeat();
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [user]);
 
@@ -181,6 +211,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         loading,
         onlineUserIds,
+        presenceMap,
+        getPresenceStatus,
         login,
         register,
         demoLogin,

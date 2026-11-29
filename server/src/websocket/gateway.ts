@@ -14,10 +14,13 @@ export function getWebSocketGateway(): WebSocketGateway | null {
   return gatewayInstance;
 }
 
+export type PresenceState = 'app_online' | 'device_connected' | 'offline';
+
 export class WebSocketGateway {
   private wss: WebSocketServer;
   private clients: Map<string, Set<AuthenticatedSocket>> = new Map(); // userId -> Set of active sockets (multi-device)
   private userConnectivityLeases: Map<string, number> = new Map(); // userId -> connectivity lease expiry timestamp
+  private userAppFocus: Map<string, boolean> = new Map(); // userId -> whether app is actively in foreground
   private disconnectTimers: Map<string, NodeJS.Timeout> = new Map(); // userId -> grace period timer
   private static readonly CONNECTIVITY_LEASE_MS = 10 * 60 * 1000; // 10 minutes device internet connectivity window
 
@@ -87,6 +90,9 @@ export class WebSocketGateway {
     }
     this.clients.get(userId)!.add(ws);
 
+    // Mark user active in app
+    this.userAppFocus.set(userId, true);
+
     // Cancel any pending disconnect grace timer
     if (this.disconnectTimers.has(userId)) {
       clearTimeout(this.disconnectTimers.get(userId)!);
@@ -94,16 +100,17 @@ export class WebSocketGateway {
     }
     this.userConnectivityLeases.set(userId, Date.now() + WebSocketGateway.CONNECTIVITY_LEASE_MS);
 
-    // Broadcast presence update: user is now ONLINE
-    this.broadcastPresence(userId, true);
+    // Broadcast 3-tier presence: Green Ball (app_online)
+    this.broadcastPresence(userId);
 
-    // Send initial connection ACK and online users list
+    // Send initial connection ACK and online presence map
     ws.send(
       JSON.stringify({
         event: 'connected',
         data: {
           userId,
           onlineUserIds: this.getOnlineUserIds(),
+          presenceMap: this.getPresenceMap(),
         },
       })
     );
@@ -118,10 +125,11 @@ export class WebSocketGateway {
       userSockets.delete(ws);
       if (userSockets.size === 0) {
         this.clients.delete(userId);
+        this.userAppFocus.set(userId, false);
 
-        // User online means there is internet connectivity to the user's device,
-        // even if the user minimizes or pauses the app!
-        // Start a 10-minute connectivity grace period before declaring the device offline.
+        // Immediate transition to Orange Ball (device_connected) if lease is active
+        this.broadcastPresence(userId);
+
         if (this.disconnectTimers.has(userId)) {
           clearTimeout(this.disconnectTimers.get(userId)!);
         }
@@ -130,7 +138,8 @@ export class WebSocketGateway {
           const lease = this.userConnectivityLeases.get(userId) || 0;
           if (lease <= Date.now() && (!this.clients.has(userId) || this.clients.get(userId)!.size === 0)) {
             this.userConnectivityLeases.delete(userId);
-            this.broadcastPresence(userId, false);
+            // Transition to Red Ball (offline)
+            this.broadcastPresence(userId);
           }
         }, WebSocketGateway.CONNECTIVITY_LEASE_MS);
 
@@ -139,12 +148,15 @@ export class WebSocketGateway {
     }
   }
 
-  private broadcastPresence(userId: string, isOnline: boolean) {
+  private broadcastPresence(userId: string) {
+    const presenceState = this.getUserPresence(userId);
+    const isOnline = presenceState !== 'offline';
     const payload = JSON.stringify({
       event: 'presence.update',
       data: {
         userId,
         isOnline,
+        presenceState, // 'app_online' (green), 'device_connected' (orange), 'offline' (red)
         lastActive: new Date().toISOString(),
       },
     });
@@ -297,12 +309,36 @@ export class WebSocketGateway {
       case 'message.delivered':
       case 'message.read': {
         const { messageId, senderId: originalSenderId } = data;
-        if (originalSenderId) {
+        const msg = db.getMessages().find((m) => m.id === messageId);
+        const targetSenderId = originalSenderId || (msg ? msg.senderId : null);
+        const now = new Date().toISOString();
+
+        if (msg) {
+          if (event === 'message.read') {
+            msg.deliveryState = 'read';
+            msg.readAt = now;
+          } else if (msg.deliveryState !== 'read') {
+            msg.deliveryState = 'delivered';
+            msg.deliveredAt = now;
+          }
+          const transfer = db.getPendingTransfers().find((t) => t.messageId === messageId);
+          if (transfer) {
+            transfer.status = 'completed';
+          }
+          db.save();
+        }
+
+        if (targetSenderId) {
           this.sendToUser(
-            originalSenderId,
+            targetSenderId,
             JSON.stringify({
               event,
-              data: { messageId, readBy: senderId, timestamp: new Date().toISOString() },
+              data: {
+                messageId,
+                readBy: senderId,
+                deliveredTo: senderId,
+                timestamp: now,
+              },
             })
           );
         }
@@ -415,6 +451,13 @@ export class WebSocketGateway {
         break;
       }
 
+      case 'presence.focus': {
+        const inApp = Boolean(data?.inApp);
+        this.userAppFocus.set(senderId, inApp);
+        this.touchConnectivity(senderId, inApp);
+        break;
+      }
+
       default:
         console.log('Unhandled WS event:', event);
     }
@@ -431,21 +474,48 @@ export class WebSocketGateway {
     }
   }
 
-  public touchConnectivity(userId: string) {
+  public touchConnectivity(userId: string, inApp?: boolean) {
     this.userConnectivityLeases.set(userId, Date.now() + WebSocketGateway.CONNECTIVITY_LEASE_MS);
+    if (inApp !== undefined) {
+      this.userAppFocus.set(userId, inApp);
+    }
     if (this.disconnectTimers.has(userId)) {
       clearTimeout(this.disconnectTimers.get(userId)!);
       this.disconnectTimers.delete(userId);
     }
-    this.broadcastPresence(userId, true);
+    this.broadcastPresence(userId);
+  }
+
+  public getUserPresence(userId: string): PresenceState {
+    const sockets = this.clients.get(userId);
+    const hasActiveSocket = Boolean(sockets && sockets.size > 0);
+    const inApp = this.userAppFocus.get(userId) !== false;
+    const lease = this.userConnectivityLeases.get(userId) || 0;
+    const hasActiveLease = lease > Date.now();
+
+    // 🟢 Green Ball: User is online and actively in the AAM app
+    if (hasActiveSocket && inApp) {
+      return 'app_online';
+    }
+    // 🟠 Orange Ball: Device has active internet connection but user is not currently in the app
+    if (hasActiveSocket || hasActiveLease) {
+      return 'device_connected';
+    }
+    // 🔴 Red Ball: User/device is completely offline
+    return 'offline';
+  }
+
+  public getPresenceMap(): Record<string, PresenceState> {
+    const map: Record<string, PresenceState> = {};
+    const allUsers = db.getUsers();
+    for (const u of allUsers) {
+      map[u.id] = this.getUserPresence(u.id);
+    }
+    return map;
   }
 
   public isUserOnline(userId: string): boolean {
-    const sockets = this.clients.get(userId);
-    const hasActiveSocket = Boolean(sockets && sockets.size > 0);
-    const lease = this.userConnectivityLeases.get(userId) || 0;
-    const hasActiveLease = lease > Date.now();
-    return hasActiveSocket || hasActiveLease;
+    return this.getUserPresence(userId) !== 'offline';
   }
 
   public getOnlineUserIds(): string[] {

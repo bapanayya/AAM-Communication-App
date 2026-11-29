@@ -211,19 +211,28 @@ class ApiService {
     return this.request<{ users: any[] }>(`/users/search?q=${encodeURIComponent(q)}`);
   }
 
-  public async getOnlineUserIds(): Promise<string[]> {
+  public async getPresence(): Promise<{ onlineUserIds: string[]; presenceMap: Record<string, 'app_online' | 'device_connected' | 'offline'> }> {
     try {
-      const res = await this.request<{ onlineUserIds: string[] }>('/users/presence');
-      return res.onlineUserIds || [];
+      const res = await this.request<{ onlineUserIds: string[]; presenceMap: Record<string, any> }>('/users/presence');
+      return {
+        onlineUserIds: res.onlineUserIds || [],
+        presenceMap: res.presenceMap || {},
+      };
     } catch {
-      return [];
+      return { onlineUserIds: [], presenceMap: {} };
     }
   }
 
-  public async sendHeartbeat() {
+  public async getOnlineUserIds(): Promise<string[]> {
+    const res = await this.getPresence();
+    return res.onlineUserIds;
+  }
+
+  public async sendHeartbeat(inApp?: boolean) {
     try {
-      return await this.request<{ isOnline: boolean; onlineUserIds: string[] }>('/users/heartbeat', {
+      return await this.request<{ isOnline: boolean; onlineUserIds: string[]; presenceMap: Record<string, any> }>('/users/heartbeat', {
         method: 'POST',
+        body: JSON.stringify({ inApp }),
       });
     } catch {
       return null;

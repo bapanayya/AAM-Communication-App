@@ -79,6 +79,9 @@ class SocketService {
         console.log(`⚡ AAM Real-time WebSocket connected to ${wsUrl}`);
         this.retryCount = 0;
         this.emitLocal('connection_status', { isConnected: true });
+        if (this.token) {
+          this.send('auth', { token: this.token });
+        }
         this.startHeartbeat();
       };
 

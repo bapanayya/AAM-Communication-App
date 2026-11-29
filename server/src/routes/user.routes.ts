@@ -10,19 +10,25 @@ export const userRouter = Router();
 // Get real-time online presence status for all active users
 userRouter.get('/presence', authMiddleware, (req: AuthRequest, res: Response) => {
   const gw = getWebSocketGateway();
-  res.json({ onlineUserIds: gw ? gw.getOnlineUserIds() : [] });
+  res.json({
+    onlineUserIds: gw ? gw.getOnlineUserIds() : [],
+    presenceMap: gw ? gw.getPresenceMap() : {},
+  });
 });
 
 // Report device internet connectivity heartbeat (even if app is in background or screen is locked)
 userRouter.post('/heartbeat', authMiddleware, (req: AuthRequest, res: Response) => {
   const currentUserId = req.user!.id;
+  const inApp = req.body?.inApp !== undefined ? Boolean(req.body.inApp) : undefined;
   const gw = getWebSocketGateway();
   if (gw) {
-    gw.touchConnectivity(currentUserId);
+    gw.touchConnectivity(currentUserId, inApp);
   }
   res.json({
     isOnline: true,
+    presenceState: gw ? gw.getUserPresence(currentUserId) : 'app_online',
     onlineUserIds: gw ? gw.getOnlineUserIds() : [currentUserId],
+    presenceMap: gw ? gw.getPresenceMap() : {},
     timestamp: new Date().toISOString(),
   });
 });
@@ -59,6 +65,8 @@ userRouter.get('/search', authMiddleware, (req: AuthRequest, res: Response) => {
     }
 
     const isSelf = u.id === currentUserId;
+    const gw = getWebSocketGateway();
+    const presenceState = gw ? gw.getUserPresence(u.id) : (isSelf ? 'app_online' : 'offline');
 
     return {
       id: u.id,
@@ -73,6 +81,7 @@ userRouter.get('/search', authMiddleware, (req: AuthRequest, res: Response) => {
       isFriend,
       friendRequestStatus,
       friendRequestId,
+      presenceState,
       createdAt: u.createdAt,
     };
   };

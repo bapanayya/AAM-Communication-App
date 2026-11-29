@@ -34,6 +34,7 @@ import { useCall } from '../../context/CallContext';
 import { CryptoEngine } from '../../crypto/e2ee';
 import { Message, Conversation } from '../../types';
 import { mediaCache } from '../../services/mediaCache';
+import { PresenceIndicator } from '../common/PresenceIndicator';
 
 interface ChatWindowProps {
   onBack?: () => void;
@@ -56,7 +57,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
     forwardMessage,
     getConnectedChats,
   } = useChat();
-  const { user, onlineUserIds } = useAuth();
+  const { user, onlineUserIds, getPresenceStatus } = useAuth();
   const { startCall } = useCall();
 
   const [inputText, setInputText] = useState('');
@@ -90,7 +91,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
     ? activeConversation.memberIds.find((id) => id !== user?.id)
     : undefined;
 
-  const isRecipientOnline = otherUserId ? onlineUserIds.includes(otherUserId) : true;
+  const recipientPresence = otherUserId ? getPresenceStatus(otherUserId) : 'app_online';
+  const isRecipientOnline = recipientPresence !== 'offline';
   const isTyping = activeConversation ? !!typingUsers[activeConversation.id] : false;
 
   // Scroll to bottom on new messages
@@ -271,7 +273,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
   const hasPendingTransfersForRecipient = (pendingTransfers || []).some(
     (t) => t.recipientId === otherUserId && (t.status === 'queued' || t.status === 'transferring')
   );
-  const showOfflineWarning = isLocalMode && !isRecipientOnline && hasPendingTransfersForRecipient && activeConversation.type === 'direct';
+  const showOfflineWarning = isLocalMode && recipientPresence === 'offline' && hasPendingTransfersForRecipient && activeConversation.type === 'direct';
 
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-950 overflow-hidden relative">
@@ -290,11 +292,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
               className="w-10 h-10 rounded-full object-cover border border-slate-700"
             />
             {activeConversation.type === 'direct' && (
-              <span
-                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-slate-900 ${
-                  isRecipientOnline ? 'bg-emerald-500' : 'bg-slate-600'
-                }`}
-              />
+              <div className="absolute bottom-0 right-0">
+                <PresenceIndicator status={recipientPresence} size="sm" />
+              </div>
             )}
           </div>
           <div>
@@ -306,20 +306,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
                 </span>
               )}
             </h3>
-            <p className="text-[10px] text-slate-400 flex items-center gap-1.5">
+            <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-0.5">
               {isTyping ? (
                 <span className="text-amber-400 font-medium animate-pulse">Typing...</span>
               ) : activeConversation.type === 'direct' ? (
-                <span className="flex items-center gap-1.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${isRecipientOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                  <span className={isRecipientOnline ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
-                    {isRecipientOnline ? 'Online' : 'Offline'}
-                  </span>
-                </span>
+                <PresenceIndicator status={recipientPresence} size="xs" showText />
               ) : (
                 <span>{activeConversation.memberIds.length} members</span>
               )}
-            </p>
+            </div>
           </div>
         </div>
 
@@ -380,13 +375,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
           return (
             <div
               key={msg.id}
-              className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} group`}
+              className={`flex flex-col ${isMe ? 'items-start' : 'items-end'} group`}
             >
               <div
                 className={`relative max-w-[85%] sm:max-w-[70%] rounded-2xl p-3 text-xs shadow-md transition ${
                   isMe
-                    ? 'bg-gradient-to-r from-amber-600 to-orange-600 text-white rounded-br-none'
-                    : 'bg-slate-800/90 border border-slate-700/70 text-slate-100 rounded-bl-none'
+                    ? 'bg-gradient-to-r from-amber-600 to-orange-600 text-white rounded-tl-sm shadow-amber-950/20'
+                    : 'bg-slate-800/95 border border-slate-700/80 text-slate-100 rounded-tr-sm shadow-slate-950/40'
                 }`}
               >
                 {/* Forwarded Header Info */}
@@ -503,15 +498,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
                   <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
 
                   {isMe && (
-                    <span>
+                    <span className="inline-flex items-center ml-1">
                       {msg.deliveryState === 'read' ? (
-                        <span title="Read"><CheckCheck className="w-3.5 h-3.5 text-blue-200 inline" /></span>
-                      ) : msg.deliveryState === 'delivered' ? (
-                        <span title="Delivered"><CheckCheck className="w-3.5 h-3.5 text-white/80 inline" /></span>
-                      ) : msg.deliveryState === 'sent' ? (
-                        <span title="Sent to server"><Check className="w-3.5 h-3.5 text-white/70 inline" /></span>
+                        <span title="Seen by recipient">
+                          <CheckCheck className="w-3.5 h-3.5 text-sky-300 inline" />
+                        </span>
+                      ) : msg.deliveryState === 'delivered' || msg.deliveryState === 'sent' ? (
+                        <span title="Delivered to recipient">
+                          <Check className="w-3.5 h-3.5 text-white/90 inline" />
+                        </span>
                       ) : (
-                        <span title="Queued locally (recipient offline)"><Clock className="w-3 h-3 text-amber-200 inline" /></span>
+                        <span title="Pending delivery (recipient offline)">
+                          <Clock className="w-3 h-3 text-amber-200 inline" />
+                        </span>
                       )}
                     </span>
                   )}
@@ -519,7 +518,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
 
                 {/* Reactions badge */}
                 {msg.reactions && Object.keys(msg.reactions).length > 0 && (
-                  <div className="absolute -bottom-2 right-2 bg-slate-900 border border-slate-700 rounded-full px-1.5 py-0.5 text-[10px] flex items-center space-x-1 shadow-lg">
+                  <div className={`absolute -bottom-2 ${isMe ? 'left-2' : 'right-2'} bg-slate-900 border border-slate-700 rounded-full px-1.5 py-0.5 text-[10px] flex items-center space-x-1 shadow-lg`}>
                     {Object.values(msg.reactions).map((emoji, i) => (
                       <span key={i}>{emoji}</span>
                     ))}
@@ -528,7 +527,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ onBack, onOpenTransfers 
               </div>
 
               {/* Hover actions: Forward, React, Star, Delete */}
-              <div className="hidden group-hover:flex items-center space-x-1 text-[11px] text-slate-400 mt-1 px-1">
+              <div className={`hidden group-hover:flex items-center space-x-1 text-[11px] text-slate-400 mt-1 px-1 ${isMe ? 'justify-start' : 'justify-end'}`}>
                 <button
                   onClick={() => handleOpenForwardModal(msg)}
                   className="hover:text-amber-400 p-1"
